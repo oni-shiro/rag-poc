@@ -1,41 +1,62 @@
-
+import argparse
 from pathlib import Path
 
-from rag_poc.ingestion.embedder import Embedder
-from rag_poc.ingestion.parser import Parser
-from rag_poc.ingestion.chunker import Chunker
-from rag_poc.ingestion.vectore_store import VectorStore
+from rag_poc.ingestion.service import IngestionService
+from rag_poc.retrieval.service import RetrievalService
 
 
-def main():
-    path = Path(__file__).parent.parent.parent / "documents" / "intro.txt"
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers(dest="command")
+
+    ingest_parser = commands.add_parser("ingest", help="Ingest a text file")
+    ingest_parser.add_argument("path", nargs="?", type=Path)
+
+    retrieve_parser = commands.add_parser(
+        "retrieve",
+        help="Find relevant ingested chunks",
+    )
+    retrieve_parser.add_argument("query", nargs="?")
+    retrieve_parser.add_argument("--limit", type=int, default=5)
+
+    args = parser.parse_args()
+    if args.command == "retrieve":
+        if args.limit <= 0:
+            parser.error("--limit must be greater than zero")
+        query = args.query if args.query is not None else input("Query: ")
+        if not query.strip():
+            parser.error("query must not be empty")
+        _retrieve(query, args.limit)
+        return
+
+    default_path = Path(__file__).parent.parent.parent / "documents" / "intro.txt"
+    path = args.path if args.command == "ingest" and args.path else default_path
     print(path)
 
-    parser = Parser()
-    documents = parser.load_text(path)
+    result = IngestionService().ingest(path)
+    print(f"Total chunks: {result.chunk_count}")
+    print(f"Total embeddings: {result.embedding_count}")
+    print(
+        "Vector dimensions: "
+        f"{result.vector_dimensions[0] if result.vector_dimensions else 0}"
+    )
 
-    chunker = Chunker(100, 10)
-    chunks = chunker.chunk(documents)
+    for index, dimensions in enumerate(result.vector_dimensions):
+        print(f"Chunk {index}: vector dimensions = {dimensions}")
 
-    embedder = Embedder()
 
-    # Extract text from Document objects
-    texts = [chunk.page_content for chunk in chunks]
+def _retrieve(query: str, limit: int) -> None:
+    results = RetrievalService().retrieve(query, limit)
+    if not results:
+        print("No matching chunks found.")
+        return
 
-    # Generate embeddings
-    embedded = embedder.embed_documents(texts)
-
-    print(f"Total chunks: {len(chunks)}")
-    print(f"Total embeddings: {len(embedded)}")
-    print(f"Vector dimensions: {len(embedded[0]) if embedded else 0}")
-
-    for index, vector in enumerate(embedded):
-        print(f"Chunk {index}: vector dimensions = {len(vector)}")
-
-    # Store in Vector DB
-    vector_store = VectorStore()
-
-    vector_store.upload_chunks(chunks=chunks, embeddings=embedded)
+    for rank, result in enumerate(results, start=1):
+        payload = result.payload or {}
+        print(f"[{rank}] Score: {result.score:.4f}")
+        print(f"Source: {payload.get('source', 'unknown')}")
+        print(f"Chunk: {payload.get('chunk_index', 'unknown')}")
+        print(payload.get("text", ""))
 
 
 if __name__ == "__main__":

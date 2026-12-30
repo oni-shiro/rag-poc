@@ -70,6 +70,19 @@ class VectorStore:
             wait=True,
         )
 
+    def search(
+        self,
+        query_vector: list[float],
+        limit: int = 5,
+    ) -> list[models.ScoredPoint]:
+        response = self.client.query_points(
+            collection_name=self.collection_name,
+            query=query_vector,
+            limit=limit,
+            with_payload=True,
+        )
+        return response.points
+
     def close(self) -> None:
         self.client.close()
 
